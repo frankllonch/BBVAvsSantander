@@ -1,0 +1,12 @@
+yfinance
+pandas
+numpy
+pandas_datareader
+streamlit>=1.38
+yfinance>=0.2.43
+pandas>=2.2
+numpy>=1.26
+torch>=2.2
+scikit-learn>=1.4
+plotly>=5.24
+joblib>=1.4

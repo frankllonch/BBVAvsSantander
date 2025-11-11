@@ -1,0 +1,10 @@
+# Entorno virtual
+venv/
+
+# Datos
+data/
+
+# Archivos temporales
+__pycache__/
+*.pyc
+.DS_Store
