@@ -213,20 +213,120 @@ import requests
 NEWS_API_KEY = "3cad6bcebf774d658dd93d70ee6f3387"
 FINNHUB_KEY = "d4aau9hr01qnehvtoopgd4aau9hr01qnehvtooq0"
 
-def get_bank_news(symbol, max_articles=3):
-    """Fetch financial news for a bank ticker using Finnhub (free tier)."""
-    import requests
-    FINNHUB_KEY = "TU_API_KEY_AQUI"
-    url = f"https://finnhub.io/api/v1/company-news?symbol={symbol}&from=2024-01-01&to={datetime.now().strftime('%Y-%m-%d')}&token={FINNHUB_KEY}"
+import requests
+from datetime import datetime, timedelta
+import random
+
+
+def _norm_date(dt):
+    # handles ts ints, iso strings, datetimes, None
+    if dt is None:
+        return ""
+    if isinstance(dt, (int, float)):
+        try:
+            return datetime.fromtimestamp(dt).strftime("%Y-%m-%d")
+        except Exception:
+            return ""
+    if hasattr(dt, "strftime"):
+        return dt.strftime("%Y-%m-%d")
+    # assume string
+    return str(dt)[:10]
+
+def get_bank_news(symbol, bank_name=None, max_articles=5, lang="es"):
+    """
+    Unified financial news fetcher using both Finnhub + NewsAPI.
+    - Pulls from both APIs.
+    - Filters only relevant economic/banking headlines.
+    - Works with tickers (BBVA.MC, SAN.MC, ^IBEX) and names.
+    """
+
+    # Normalize bank names and related keywords
+    bank_name = bank_name or symbol
+    bank_keywords = {
+        "BBVA": ["BBVA", "Banco Bilbao Vizcaya Argentaria"],
+        "Santander": ["Santander", "Banco Santander"],
+        "Sabadell": ["Sabadell", "Banco Sabadell"],
+        "IBEX": ["IBEX 35", "Bolsa española", "mercados españoles"],
+        "S&P": ["S&P 500", "Wall Street", "mercado americano"],
+        "NASDAQ": ["NASDAQ", "tecnológicas", "mercado USA"]
+    }
+
+    related_terms = bank_keywords.get(bank_name, [bank_name])
+    search_terms = " OR ".join(related_terms)
+
+    # -------------------------------------------------------------------
+    # 1️⃣ Finnhub API (company news)
+    # -------------------------------------------------------------------
+    finnhub_articles = []
     try:
-        r = requests.get(url, timeout=6)
+        url_finnhub = (
+            f"https://finnhub.io/api/v1/company-news"
+            f"?symbol={symbol}&from={(datetime.now() - timedelta(days=30)).strftime('%Y-%m-%d')}"
+            f"&to={datetime.now().strftime('%Y-%m-%d')}&token={FINNHUB_KEY}"
+        )
+        r = requests.get(url_finnhub, timeout=5)
         data = r.json()
-        if not isinstance(data, list): return []
-        articles = [a for a in data if "bank" in a.get("headline","").lower() or "banco" in a.get("headline","").lower()]
-        return sorted(articles, key=lambda x: x["datetime"], reverse=True)[:max_articles]
+        if isinstance(data, list):
+            for a in data:
+                txt = (a.get("headline", "") + " " + a.get("summary", "")).lower()
+                if any(k.lower() in txt for k in ["bank", "banco", "finanzas", "mercado", "economía", "bolsa"]):
+                    finnhub_articles.append({
+                        "source": "Finnhub",
+                        "title": a.get("headline", ""),
+                        "url": a.get("url", ""),
+                        "publishedAt": datetime.fromtimestamp(a.get("datetime", 0)).strftime("%Y-%m-%d"),
+                        "description": a.get("summary", "")
+                    })
     except Exception as e:
-        print("Finnhub error:", e)
-        return []
+        print("⚠️ Finnhub error:", e)
+
+    # -------------------------------------------------------------------
+    # 2️⃣ NewsAPI (broader search)
+    # -------------------------------------------------------------------
+    newsapi_articles = []
+    try:
+        q = f"({search_terms}) AND (banca OR finanzas OR economía OR bolsa OR mercados)"
+        url_news = (
+            f"https://newsapi.org/v2/everything?"
+            f"q={q}&language={lang}&sortBy=publishedAt&pageSize={max_articles*2}&apiKey={NEWS_API_KEY}"
+        )
+        r = requests.get(url_news, timeout=5)
+        data = r.json()
+        if "articles" in data:
+            for art in data["articles"]:
+                title = art.get("title", "")
+                desc = art.get("description", "") or ""
+                text = (title + " " + desc).lower()
+                if any(k in text for k in ["bbva", "santander", "sabadell", "banco", "finanz", "mercado", "índice", "bolsa"]):
+                    newsapi_articles.append({
+                        "source": art.get("source", {}).get("name", "NewsAPI"),
+                        "title": title,
+                        "url": art.get("url", ""),
+                        "publishedAt": art.get("publishedAt", "")[:10],
+                        "description": desc
+                    })
+    except Exception as e:
+        print("⚠️ NewsAPI error:", e)
+
+    # -------------------------------------------------------------------
+    # 3️⃣ Combine, deduplicate, and sort
+    # -------------------------------------------------------------------
+    all_articles = {a["url"]: a for a in (finnhub_articles + newsapi_articles)}.values()
+    all_articles = sorted(all_articles, key=lambda x: x["publishedAt"], reverse=True)
+    all_articles = list(all_articles)[:max_articles]
+
+    # -------------------------------------------------------------------
+    # 4️⃣ Return or fallback
+    # -------------------------------------------------------------------
+    if not all_articles:
+        all_articles = [{
+            "source": "System",
+            "title": f"No se encontraron noticias recientes sobre {bank_name}.",
+            "url": "",
+            "publishedAt": datetime.now().strftime("%Y-%m-%d"),
+            "description": "Intenta con otro banco o índice."
+        }]
+    return all_articles
 
 # =========================================================
 # 📊 TABS STRUCTURE (retro wrappers)
@@ -246,22 +346,31 @@ with tab1:
         st.download_button(T["export"][LANG],csv,file_name=f"{bank}_{period}.csv",mime="text/csv",key=f"csv_{bank}")
         st.plotly_chart(make_candlestick_figure(df,f"{bank} — {BANKS[bank]}"),use_container_width=True)
         # News Section
-        # --- Mostrar noticias recientes ---
-        st.markdown("#### 📰 Últimas noticias")
-        news_items = get_bank_news(bank)
-        if not news_items:
-            st.info("No se encontraron noticias recientes.")
-        else:
-            for art in news_items:
-                st.markdown(f"""
-                <div class='news-item'>
-                    <a href='{art['url']}' target='_blank'>
-                        <b>{art['title']}</b>
-                    </a><br>
-                    <small>{art['source']['name']} — {art['publishedAt'][:10]}</small><br>
-                    <p style='color:#ccc;font-size:13px'>{art['description'] or ''}</p>
-                </div><hr>
-                """, unsafe_allow_html=True)
+        news_items = get_bank_news(BANKS[bank], bank_name=bank, max_articles=5)
+
+        for art in news_items:
+            source = art.get("source") or art.get("source_name") or ""
+            published = art.get("publishedAt") or art.get("published_at") or ""
+            if isinstance(published, str):
+                published = published[:10]
+            else:
+                try:
+                    # if it’s a datetime
+                    published = published.strftime("%Y-%m-%d")
+                except Exception:
+                    published = ""
+
+            title = art.get("title", "")
+            url = art.get("url", "")
+            desc = art.get("description") or ""
+
+            st.markdown(f"""
+            <div class='news-item'>
+                <a href="{url}" target="_blank"><b>{title}</b></a><br>
+                <small>{source} — {published}</small><br>
+                <p style='color:#bbb;font-size:13px'>{desc}</p>
+            </div><hr>
+            """, unsafe_allow_html=True)
     st.markdown("</div></div>",unsafe_allow_html=True)
 
 with tab2:
