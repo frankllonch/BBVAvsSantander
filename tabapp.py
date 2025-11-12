@@ -13,6 +13,13 @@ import torch, torch.nn as nn, joblib
 # ---------------- Page setup ----------------
 st.set_page_config(page_title="Finance Dashboard", page_icon="💹", layout="wide")
 
+def local_css(file_name):
+    with open(file_name) as f:
+        st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
+
+# Load it
+local_css("style.css")
+
 
 
 # ---------------- Language toggle ----------------
@@ -201,6 +208,26 @@ def plot_line(df,name):
     fig.update_layout(template="plotly_dark",title=name,height=400)
     return fig
 
+import requests
+
+NEWS_API_KEY = "3cad6bcebf774d658dd93d70ee6f3387"
+FINNHUB_KEY = "d4aau9hr01qnehvtoopgd4aau9hr01qnehvtooq0"
+
+def get_bank_news(symbol, max_articles=3):
+    """Fetch financial news for a bank ticker using Finnhub (free tier)."""
+    import requests
+    FINNHUB_KEY = "TU_API_KEY_AQUI"
+    url = f"https://finnhub.io/api/v1/company-news?symbol={symbol}&from=2024-01-01&to={datetime.now().strftime('%Y-%m-%d')}&token={FINNHUB_KEY}"
+    try:
+        r = requests.get(url, timeout=6)
+        data = r.json()
+        if not isinstance(data, list): return []
+        articles = [a for a in data if "bank" in a.get("headline","").lower() or "banco" in a.get("headline","").lower()]
+        return sorted(articles, key=lambda x: x["datetime"], reverse=True)[:max_articles]
+    except Exception as e:
+        print("Finnhub error:", e)
+        return []
+
 # =========================================================
 # 📊 TABS STRUCTURE (retro wrappers)
 # =========================================================
@@ -218,6 +245,23 @@ with tab1:
         csv=df.to_csv().encode("utf-8")
         st.download_button(T["export"][LANG],csv,file_name=f"{bank}_{period}.csv",mime="text/csv",key=f"csv_{bank}")
         st.plotly_chart(make_candlestick_figure(df,f"{bank} — {BANKS[bank]}"),use_container_width=True)
+        # News Section
+        # --- Mostrar noticias recientes ---
+        st.markdown("#### 📰 Últimas noticias")
+        news_items = get_bank_news(bank)
+        if not news_items:
+            st.info("No se encontraron noticias recientes.")
+        else:
+            for art in news_items:
+                st.markdown(f"""
+                <div class='news-item'>
+                    <a href='{art['url']}' target='_blank'>
+                        <b>{art['title']}</b>
+                    </a><br>
+                    <small>{art['source']['name']} — {art['publishedAt'][:10]}</small><br>
+                    <p style='color:#ccc;font-size:13px'>{art['description'] or ''}</p>
+                </div><hr>
+                """, unsafe_allow_html=True)
     st.markdown("</div></div>",unsafe_allow_html=True)
 
 with tab2:
@@ -397,7 +441,7 @@ with st.tabs(["Model Predictions"])[0]:
     for bank, meta in BANK_MODELS.items():
         st.markdown(f"## {bank}")
 
-        df = fetch(meta["ticker"], "5y", "1d")
+        df = fetch(meta["ticker"], "30y", "1d")
         if df.empty:
             st.warning(f"No data available for {bank}")
             continue
@@ -408,13 +452,18 @@ with st.tabs(["Model Predictions"])[0]:
         df["SMA_50"] = df["Close"].rolling(50).mean()
         df["Volatility_20"] = df["Returns"].rolling(20).std().fillna(0)
         df["ECB_Rate"] = 0.0
-        df["Dividend_Flag"] = 0
+        df["Dividend_Fg"] = 0
         df["World_Event"] = 0
         df = df.dropna()
-
+        # --- Ensure all model features exist (Yahoo data may miss some)
+        for col in ["ECB_Rate", "Dividend_Flag", "World_Event"]:
+            if col not in df.columns:
+                df[col] = 0.0
         scaler = joblib.load(meta["scaler"])
         gru_model, dev = load_torch_model(meta["gru"], "gru", len(features))
         lstm_model, _ = load_torch_model(meta["lstm"], "lstm", len(features))
+        scaler = joblib.load(meta["scaler"])
+        scaler.fit(df[features])  # 🔧 realign scaler to Yahoo data range
 
         gru_pred = predict_future(gru_model, dev, df, scaler, features, window, forecast_horizon)
         lstm_pred = predict_future(lstm_model, dev, df, scaler, features, window, forecast_horizon)

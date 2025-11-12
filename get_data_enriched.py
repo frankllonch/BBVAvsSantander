@@ -8,7 +8,7 @@ from pandas_datareader import data as web
 # CONFIGURACIÓN INICIAL
 # ===============================
 START_DATE = "2000-01-01"
-END_DATE = "2025-11-11"
+END_DATE = "2025-11-12"
 TICKERS = {
     "BBVA": "BBVA.MC",
     "SAN": "SAN.MC"
